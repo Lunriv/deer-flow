@@ -15,6 +15,7 @@ No dependencies beyond the Python stdlib are required.
 import argparse
 import base64
 import json
+import math
 import mimetypes
 import re
 import sys
@@ -53,11 +54,22 @@ def get_mime_type(path: Path) -> str:
     return mime or "application/octet-stream"
 
 
+def _run_sort_key(run: dict) -> tuple[int, float, str, str]:
+    """Return a total-order sort key placing numeric eval_ids first and missing ones last."""
+    eval_id = run.get("eval_id")
+    run_id = str(run.get("id", ""))
+    if isinstance(eval_id, (int, float)) and not isinstance(eval_id, bool) and math.isfinite(eval_id):
+        return (0, float(eval_id), "", run_id)
+    if eval_id is not None:
+        return (1, 0.0, str(eval_id), run_id)
+    return (2, 0.0, "", run_id)
+
+
 def find_runs(workspace: Path) -> list[dict]:
     """Recursively find directories that contain an outputs/ subdirectory."""
     runs: list[dict] = []
     _find_runs_recursive(workspace, workspace, runs)
-    runs.sort(key=lambda r: (r.get("eval_id", float("inf")), r["id"]))
+    runs.sort(key=_run_sort_key)
     return runs
 
 
@@ -243,6 +255,18 @@ def load_previous_iteration(workspace: Path) -> dict[str, dict]:
     return result
 
 
+def _json_for_script(data: object) -> str:
+    """Serialize JSON safely for embedding inside an HTML <script> tag."""
+    return (
+        json.dumps(data)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 def generate_html(
     runs: list[dict],
     skill_name: str,
@@ -272,9 +296,9 @@ def generate_html(
     if benchmark:
         embedded["benchmark"] = benchmark
 
-    data_json = json.dumps(embedded)
+    data_json = _json_for_script(embedded)
 
-    return template.replace("/*__EMBEDDED_DATA__*/", f"const EMBEDDED_DATA = {data_json};")
+    return template.replace("/*__EMBEDDED_DATA__*/", f"const EMBEDDED_DATA = {data_json};", 1)
 
 
 # ---------------------------------------------------------------------------
